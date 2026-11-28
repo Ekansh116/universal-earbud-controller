@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Universal Earbud Controller</string>
+    <string name="accessibility_service_label">UEC Scroll &amp; Gesture Engine</string>
+    <string name="accessibility_service_description">Executes user-triggered directional scroll actions, swipe gestures, and foreground app detection for Universal Earbud Controller without root access.</string>
+</resources>

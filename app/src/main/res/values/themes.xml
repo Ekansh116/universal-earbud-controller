@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.UniversalEarbudController" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/uec_window_light</item>
+    </style>
+    <color name="uec_window_light">#EEF1EE</color>
+</resources>
