@@ -1,0 +1,419 @@
+package io.github.ekansh116.uec.ui
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.view.KeyEvent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.ekansh116.uec.accessibility.AccessibilityServiceStatusChecker
+import io.github.ekansh116.uec.action.AccessibilityActionExecutor
+import io.github.ekansh116.uec.action.AccessibilityEngineState
+import io.github.ekansh116.uec.action.Direction
+import io.github.ekansh116.uec.action.ScrollExecutionStrategy
+import io.github.ekansh116.uec.action.SwipeConfig
+import io.github.ekansh116.uec.action.UecAction
+import io.github.ekansh116.uec.diagnostics.CaptureEventStats
+import io.github.ekansh116.uec.diagnostics.DeviceEnvironmentInfo
+import io.github.ekansh116.uec.diagnostics.DiagnosticEvent
+import io.github.ekansh116.uec.diagnostics.EventLogRepository
+import io.github.ekansh116.uec.diagnostics.EventSource
+import io.github.ekansh116.uec.input.AudioCompatibilityMode
+import io.github.ekansh116.uec.input.BleGattDiscoveryManager
+import io.github.ekansh116.uec.input.BluetoothAudioMonitor
+import io.github.ekansh116.uec.input.BluetoothEnvironmentSnapshot
+import io.github.ekansh116.uec.input.BluetoothPermissions
+import io.github.ekansh116.uec.input.BondedBluetoothDeviceInfo
+import io.github.ekansh116.uec.input.DiagnosticMediaService
+import io.github.ekansh116.uec.input.GattDiscoveryState
+import io.github.ekansh116.uec.input.KeyEventFormatter
+import io.github.ekansh116.uec.input.MediaProbeStatus
+import io.github.ekansh116.uec.mapping.MappedActionType
+import io.github.ekansh116.uec.mapping.MappingConfiguration
+import io.github.ekansh116.uec.mapping.MappingRepository
+import io.github.ekansh116.uec.mapping.NormalizedTrigger
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class ActionTestParameters(
+    val strategy: ScrollExecutionStrategy = ScrollExecutionStrategy.SEMANTIC_THEN_GESTURE,
+    val distanceFraction: Float = SwipeConfig.DEFAULT_DISTANCE_FRACTION,
+    val durationMs: Long = SwipeConfig.DEFAULT_DURATION_MS,
+    val useSwitchDelay: Boolean = false,
+    val countdownSec: Int? = null,
+)
+
+data class DiagnosticUiState(
+    val env: DeviceEnvironmentInfo = DeviceEnvironmentInfo.current(),
+    val themePreference: ThemePreference = ThemePreference.SYSTEM,
+    val hasNotificationsPermission: Boolean = true,
+    val bluetooth: BluetoothEnvironmentSnapshot = BluetoothEnvironmentSnapshot(),
+    val mediaProbe: MediaProbeStatus = MediaProbeStatus(),
+    val compatibilityMode: AudioCompatibilityMode = AudioCompatibilityMode.COMBINED,
+    val foregroundKeyCaptureEnabled: Boolean = true,
+    val gatt: GattDiscoveryState = GattDiscoveryState(),
+    val accessibility: AccessibilityEngineState = AccessibilityEngineState(),
+    val mappingConfig: MappingConfiguration = MappingConfiguration(),
+    val actionTest: ActionTestParameters = ActionTestParameters(),
+    val events: List<DiagnosticEvent> = emptyList(),
+    val captureStats: CaptureEventStats = CaptureEventStats(),
+    val statusBanner: String? = null,
+)
+
+class DiagnosticViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appContext = application.applicationContext
+    private val logRepository = EventLogRepository.shared
+    private val actionExecutor = AccessibilityActionExecutor.shared
+    private val mappingRepository = MappingRepository.getInstance(appContext)
+    private val themeStorage = SharedPrefsThemePreferenceStorage(appContext)
+    private val bluetoothMonitor = BluetoothAudioMonitor(appContext, logRepository)
+    private val gattManager = BleGattDiscoveryManager(appContext, logRepository)
+
+    private val _themePreference = MutableStateFlow(themeStorage.load())
+    private val _compatibilityMode = MutableStateFlow(AudioCompatibilityMode.COMBINED)
+    private val _foregroundKeyCaptureEnabled = MutableStateFlow(true)
+    private val _hasNotificationsPermission = MutableStateFlow(BluetoothPermissions.hasPostNotifications(appContext))
+    private val _actionTest = MutableStateFlow(ActionTestParameters())
+    private val _statusBanner = MutableStateFlow<String?>(null)
+
+    private data class LocalControls(
+        val themePreference: ThemePreference,
+        val compatibilityMode: AudioCompatibilityMode,
+        val foregroundKeyCaptureEnabled: Boolean,
+        val hasNotificationsPermission: Boolean,
+        val mappingConfig: MappingConfiguration,
+        val actionTest: ActionTestParameters,
+        val statusBanner: String?,
+    )
+
+    private val localControls = combine(
+        _themePreference,
+        _compatibilityMode,
+        _foregroundKeyCaptureEnabled,
+        _hasNotificationsPermission,
+        mappingRepository.configuration,
+        _actionTest,
+        _statusBanner,
+    ) { args ->
+        LocalControls(
+            themePreference = args[0] as ThemePreference,
+            compatibilityMode = args[1] as AudioCompatibilityMode,
+            foregroundKeyCaptureEnabled = args[2] as Boolean,
+            hasNotificationsPermission = args[3] as Boolean,
+            mappingConfig = args[4] as MappingConfiguration,
+            actionTest = args[5] as ActionTestParameters,
+            statusBanner = args[6] as String?,
+        )
+    }
+
+    private val logSnapshot = combine(
+        logRepository.events,
+        logRepository.captureStats,
+    ) { events, stats ->
+        events to stats
+    }
+
+    private val serviceSnapshots = combine(
+        bluetoothMonitor.snapshot,
+        DiagnosticMediaService.status,
+        gattManager.state,
+        actionExecutor.state,
+    ) { bt, probe, gatt, a11y ->
+        ServiceSnapshots(bt, probe, gatt, a11y)
+    }
+
+    private data class ServiceSnapshots(
+        val bt: BluetoothEnvironmentSnapshot,
+        val probe: MediaProbeStatus,
+        val gatt: GattDiscoveryState,
+        val a11y: AccessibilityEngineState,
+    )
+
+    val uiState: StateFlow<DiagnosticUiState> = combine(
+        serviceSnapshots,
+        logSnapshot,
+        localControls,
+    ) { services, logPair, local ->
+        DiagnosticUiState(
+            env = DeviceEnvironmentInfo.current(),
+            themePreference = local.themePreference,
+            hasNotificationsPermission = local.hasNotificationsPermission,
+            bluetooth = services.bt,
+            mediaProbe = services.probe,
+            compatibilityMode = local.compatibilityMode,
+            foregroundKeyCaptureEnabled = local.foregroundKeyCaptureEnabled,
+            gatt = services.gatt,
+            accessibility = services.a11y,
+            mappingConfig = local.mappingConfig,
+            actionTest = local.actionTest,
+            events = logPair.first,
+            captureStats = logPair.second,
+            statusBanner = local.statusBanner,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = DiagnosticUiState(),
+    )
+
+    init {
+        bluetoothMonitor.start()
+        refreshAccessibilityStatus()
+    }
+
+    override fun onCleared() {
+        bluetoothMonitor.stop()
+        gattManager.disconnect()
+        super.onCleared()
+    }
+
+    fun refreshPermissions() {
+        _hasNotificationsPermission.value = BluetoothPermissions.hasPostNotifications(appContext)
+        bluetoothMonitor.refresh()
+        refreshAccessibilityStatus()
+    }
+
+    fun refreshAccessibilityStatus() {
+        val enabled = AccessibilityServiceStatusChecker.isServiceEnabledInSettings(appContext)
+        actionExecutor.updateSettingsEnabled(enabled)
+    }
+
+    fun setThemePreference(preference: ThemePreference) {
+        themeStorage.save(preference)
+        _themePreference.value = preference
+    }
+
+    fun setUecActive(active: Boolean) {
+        if (active) {
+            if (!mappingRepository.currentSnapshot().isEnabled) {
+                mappingRepository.setMappingEnabled(true)
+            }
+            DiagnosticMediaService.start(appContext, _compatibilityMode.value)
+            _statusBanner.value = if (actionExecutor.state.value.isServiceConnected) {
+                "UEC enabled (${_compatibilityMode.value.label})"
+            } else {
+                "Listener started — enable Accessibility Service to perform actions"
+            }
+        } else {
+            DiagnosticMediaService.stop(appContext)
+            _statusBanner.value = "UEC paused — audio routing released"
+        }
+    }
+
+    fun startMediaProbe() {
+        DiagnosticMediaService.start(appContext, _compatibilityMode.value)
+    }
+
+    fun stopMediaProbe() {
+        DiagnosticMediaService.stop(appContext)
+    }
+
+    fun setCompatibilityMode(mode: AudioCompatibilityMode) {
+        _compatibilityMode.value = mode
+        if (DiagnosticMediaService.status.value.serviceRunning) {
+            DiagnosticMediaService.setCompatibilityMode(appContext, mode)
+        }
+        _statusBanner.value = "Audio mode: ${mode.label}"
+    }
+
+    fun setMappingEnabled(enabled: Boolean) {
+        mappingRepository.setMappingEnabled(enabled)
+        logRepository.record(
+            source = EventSource.MAPPING_ENGINE,
+            summary = "Earbud mapping ${if (enabled) "enabled" else "disabled"}",
+        )
+        _statusBanner.value = if (enabled) "Action execution enabled" else "Action execution paused"
+    }
+
+    fun setTriggerMapping(trigger: NormalizedTrigger, action: MappedActionType) {
+        mappingRepository.setMapping(trigger, action)
+        logRepository.record(
+            source = EventSource.MAPPING_ENGINE,
+            summary = "Updated mapping: ${trigger.name} -> ${action.label}",
+        )
+        _statusBanner.value = "${triggerEditorialName(trigger)} → ${action.label}"
+    }
+
+    fun resetDefaultMappings() {
+        mappingRepository.resetDefaults()
+        logRepository.record(
+            source = EventSource.MAPPING_ENGINE,
+            summary = "Mappings reset to defaults",
+        )
+        _statusBanner.value = "Mappings reset to defaults"
+    }
+
+    fun setForegroundKeyCaptureEnabled(enabled: Boolean) {
+        _foregroundKeyCaptureEnabled.value = enabled
+        logRepository.record(
+            source = EventSource.SYSTEM_INFO,
+            summary = "Foreground Activity key capture ${if (enabled) "enabled" else "disabled"}",
+        )
+    }
+
+    fun onActivityKeyEvent(event: KeyEvent) {
+        if (!_foregroundKeyCaptureEnabled.value) return
+        val meta = KeyEventFormatter.toMetadata(event)
+        logRepository.record(
+            source = EventSource.ACTIVITY_KEY_EVENT,
+            summary = KeyEventFormatter.formatSummary(meta),
+            details = "window=MainActivity, ${KeyEventFormatter.formatDetails(meta)}",
+            keyMetadata = meta,
+        )
+    }
+
+    fun sendSyntheticTestEvent() {
+        val syntheticKeyEvent = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        val meta = KeyEventFormatter.toMetadata(syntheticKeyEvent)
+        logRepository.record(
+            source = EventSource.SYNTHETIC_TEST,
+            summary = "[SYNTHETIC] ${KeyEventFormatter.formatSummary(meta)}",
+            details = "NOT HARDWARE — exercises KeyEventFormatter -> EventLogRepository -> Compose UI; ${KeyEventFormatter.formatDetails(meta)}",
+            keyMetadata = meta,
+            isSynthetic = true,
+        )
+        _statusBanner.value = "Synthetic test event recorded (not hardware)"
+    }
+
+    fun setScrollStrategy(strategy: ScrollExecutionStrategy) {
+        _actionTest.value = _actionTest.value.copy(strategy = strategy)
+    }
+
+    fun setSwipeDistanceFraction(fraction: Float) {
+        _actionTest.value = _actionTest.value.copy(
+            distanceFraction = fraction.coerceIn(
+                SwipeConfig.MIN_DISTANCE_FRACTION,
+                SwipeConfig.MAX_DISTANCE_FRACTION,
+            )
+        )
+    }
+
+    fun setSwipeDurationMs(durationMs: Long) {
+        _actionTest.value = _actionTest.value.copy(durationMs = durationMs.coerceIn(80L, 1_000L))
+    }
+
+    fun setUseSwitchDelay(enabled: Boolean) {
+        _actionTest.value = _actionTest.value.copy(useSwitchDelay = enabled)
+    }
+
+    fun triggerTestScroll(direction: Direction) {
+        val params = _actionTest.value
+        val config = SwipeConfig(
+            distanceFraction = params.distanceFraction,
+            durationMs = params.durationMs,
+        )
+        executeActionWithOptionalDelay(
+            UecAction.Scroll(
+                direction = direction,
+                strategy = params.strategy,
+                swipeFallback = config,
+            )
+        )
+    }
+
+    fun triggerTestSwipe(fingerDirection: Direction) {
+        val params = _actionTest.value
+        val config = SwipeConfig(
+            distanceFraction = params.distanceFraction,
+            durationMs = params.durationMs,
+        )
+        executeActionWithOptionalDelay(
+            UecAction.Swipe(
+                fingerDirection = fingerDirection,
+                config = config,
+            )
+        )
+    }
+
+    private fun executeActionWithOptionalDelay(action: UecAction) {
+        val params = _actionTest.value
+        if (!params.useSwitchDelay) {
+            actionExecutor.execute(action)
+            return
+        }
+        if (params.countdownSec != null) return
+
+        viewModelScope.launch {
+            for (sec in 3 downTo 1) {
+                _actionTest.value = _actionTest.value.copy(countdownSec = sec)
+                delay(1_000L)
+            }
+            _actionTest.value = _actionTest.value.copy(countdownSec = null)
+            actionExecutor.execute(action)
+        }
+    }
+
+    fun openAccessibilitySettings() {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        appContext.startActivity(intent)
+    }
+
+    fun clearLogs() {
+        logRepository.clear()
+        _statusBanner.value = "Diagnostic log cleared"
+    }
+
+    fun copyReportToClipboard() {
+        val state = uiState.value
+        val liveProbe = DiagnosticMediaService.status.value
+        val liveA11y = actionExecutor.state.value
+        val sessionSummary = buildString {
+            append("serviceRunning=${liveProbe.serviceRunning}, ")
+            append("sessionCreated=${liveProbe.sessionCreated}, ")
+            append("sessionActive=${liveProbe.sessionActive}, ")
+            append("callbackRegistered=${liveProbe.callbackRegistered}, ")
+            append("captureRunning=${liveProbe.captureRunning}, ")
+            append("compatMode=${liveProbe.compatibilityMode.name}, ")
+            append("hasAudioFocus=${liveProbe.hasAudioFocus}, ")
+            append("silentTrackActive=${liveProbe.silentTrackActive}, ")
+            append("systemPlayback=${liveProbe.systemPlaybackDetected}, ")
+            append("state=${liveProbe.playbackStateLabel}")
+            liveProbe.lastError?.let { append(", lastError=$it") }
+        }
+        val fgSummary = buildString {
+            append(if (state.foregroundKeyCaptureEnabled) "Enabled (MainActivity.dispatchKeyEvent)" else "Disabled")
+            append(" | A11y(enabled=${liveA11y.isServiceEnabledInSettings}, connected=${liveA11y.isServiceConnected}, fg=${liveA11y.foregroundPackage ?: "none"})")
+        }
+        val report = logRepository.buildDiagnosticReport(
+            env = state.env,
+            connectedAudioSummary = state.bluetooth.conciseAudioSummary(),
+            sessionStatusSummary = sessionSummary,
+            foregroundCaptureSummary = fgSummary,
+        )
+
+        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("UEC Diagnostic Report", report))
+        _statusBanner.value = "Diagnostic report copied to clipboard"
+    }
+
+    fun inspectGatt(device: BondedBluetoothDeviceInfo) {
+        gattManager.inspectDevice(device)
+    }
+
+    fun disconnectGatt() {
+        gattManager.disconnect()
+    }
+
+    fun readGattCharacteristic(serviceUuid: String, characteristicUuid: String) {
+        gattManager.readCharacteristic(serviceUuid, characteristicUuid)
+    }
+
+    fun toggleGattNotification(serviceUuid: String, characteristicUuid: String, enable: Boolean) {
+        gattManager.toggleNotification(serviceUuid, characteristicUuid, enable)
+    }
+
+    fun dismissBanner() {
+        _statusBanner.value = null
+    }
+}
