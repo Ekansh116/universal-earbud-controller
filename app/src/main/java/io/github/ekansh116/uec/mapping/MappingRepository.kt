@@ -1,0 +1,111 @@
+package io.github.ekansh116.uec.mapping
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+interface MappingStorage {
+    fun load(): MappingConfiguration
+    fun save(configuration: MappingConfiguration)
+}
+
+class InMemoryMappingStorage(
+    private var current: MappingConfiguration = MappingConfiguration(),
+) : MappingStorage {
+    override fun load(): MappingConfiguration = current
+    override fun save(configuration: MappingConfiguration) {
+        current = configuration
+    }
+}
+
+class SharedPrefsMappingStorage(context: Context) : MappingStorage {
+    private val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun load(): MappingConfiguration {
+        val enabled = prefs.getBoolean(KEY_ENABLED, true)
+        val defaults = MappingConfiguration.defaultMappings()
+        val loaded = NormalizedTrigger.entries.associateWith { trigger ->
+            val storedName = prefs.getString(keyForTrigger(trigger), null)
+            val parsed = storedName?.let { name ->
+                MappedActionType.entries.firstOrNull { it.name == name }
+            }
+            parsed ?: defaults.getValue(trigger)
+        }
+        return MappingConfiguration(isEnabled = enabled, mappings = loaded)
+    }
+
+    override fun save(configuration: MappingConfiguration) {
+        prefs.edit().apply {
+            putBoolean(KEY_ENABLED, configuration.isEnabled)
+            NormalizedTrigger.entries.forEach { trigger ->
+                putString(keyForTrigger(trigger), configuration.actionFor(trigger).name)
+            }
+            // Commit synchronously so disk state matches the in-memory StateFlow immediately.
+            commit()
+        }
+    }
+
+    private fun keyForTrigger(trigger: NormalizedTrigger): String = "trigger_${trigger.name}"
+
+    companion object {
+        private const val PREFS_NAME = "uec_mappings"
+        private const val KEY_ENABLED = "mapping_enabled"
+    }
+}
+
+/**
+ * Thread-safe, local-first configuration repository backing [GestureMappingEngine] and the UI.
+ */
+class MappingRepository(
+    private val storage: MappingStorage = InMemoryMappingStorage(),
+) {
+    private val lock = Any()
+    private val _configuration = MutableStateFlow(storage.load())
+    val configuration: StateFlow<MappingConfiguration> = _configuration.asStateFlow()
+
+    fun currentSnapshot(): MappingConfiguration = synchronized(lock) {
+        _configuration.value
+    }
+
+    fun setMappingEnabled(enabled: Boolean) {
+        synchronized(lock) {
+            val updated = _configuration.value.copy(isEnabled = enabled)
+            storage.save(updated)
+            _configuration.value = updated
+        }
+    }
+
+    fun setMapping(trigger: NormalizedTrigger, action: MappedActionType) {
+        synchronized(lock) {
+            val updatedMap = _configuration.value.mappings.toMutableMap().apply {
+                put(trigger, action)
+            }
+            val updated = _configuration.value.copy(mappings = updatedMap)
+            storage.save(updated)
+            _configuration.value = updated
+        }
+    }
+
+    fun resetDefaults() {
+        synchronized(lock) {
+            val updated = MappingConfiguration()
+            storage.save(updated)
+            _configuration.value = updated
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var instance: MappingRepository? = null
+
+        fun getInstance(context: Context): MappingRepository {
+            return instance ?: synchronized(this) {
+                instance ?: MappingRepository(SharedPrefsMappingStorage(context.applicationContext)).also {
+                    instance = it
+                }
+            }
+        }
+    }
+}
