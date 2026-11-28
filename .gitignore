@@ -1,0 +1,50 @@
+# Gradle & build outputs
+.gradle/
+.kotlin/
+build/
+*/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local machine & SDK configuration
+local.properties
+*.hprof
+*.tmp
+*.bak
+
+# Signing keys, credentials & environment secrets
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+signing.properties
+google-services.json
+service-account*.json
+.env
+.env.*
+
+# Android Studio / IntelliJ IDEA
+*.iml
+.idea/
+.navigation/
+misc.xml
+deploymentTargetSelector.xml
+navEditor.xml
+
+# Lint & report outputs
+lint-results*.html
+lint-results*.xml
+
+# OS & logs
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
