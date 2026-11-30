@@ -1,79 +1,92 @@
 # Universal Earbud Controller (UEC)
 
-**Turn your Bluetooth earbuds into an input device for Android.**
+Well, well. Curiosity takes you to places, I guess.
 
-Universal Earbud Controller is an experimental Android application exploring configurable earbud touch controls beyond traditional media playback.
+So, today I happened to think a little too much and ended up trying something I've always wondered about:
 
-The goal is to let users interact with their Android devices through earbud inputs, including vertical scrolling, horizontal swipe gestures, and navigation actions — without root access.
+**Could I scroll Reels using my headphones?**
 
-## Why UEC?
+Yeah, I know. I'm lazy asf for even thinking about something like this. O_O
 
-Most Bluetooth earbuds offer touch controls for music playback, volume, and calls. UEC explores another possibility: using those inputs to interact with the Android interface itself.
+But like... what if?
 
-## Current capabilities
+Turns out, you absolutely can. And even better, you can make those little buttons do a whole lot more.
 
-- Configurable input-to-action mappings (`Scroll Up`, `Scroll Down`, `Swipe Left`, `Swipe Right`, `Back`, `Disabled`)
-- Earbud input detection and normalization (`MediaSession` / AVRCP key events with single-press qualification and deduplication)
-- Semantic scrolling (`AccessibilityNodeInfo` directional container matching)
-- Gesture execution (`AccessibilityService.dispatchGesture` directional swipes)
-- Android accessibility integration (`UecAccessibilityService`)
-- Bluetooth audio route monitoring, read-only BLE GATT inspection, and pipeline diagnostic logging
+This repository started because I was bored, didn't have exams, and apparently had nothing better to do than question the purpose of my headphone buttons. O.O
 
-## Technical overview
+Anyway, here we are.
 
-UEC is built for Android using Kotlin and Jetpack Compose (`minSdk = 26`, `targetSdk = 36`, `compileSdk = 37`).
+I'll try to keep exploring and adding more things to this project. There's probably a lot more these little buttons can do than we give them credit for.
 
-The application explores several components:
+The other important details are below, if you feel like taking a look.
 
-- **Input normalization (`InputNormalizer`):** Converts incoming input events into consistent normalized triggers with debouncing.
-- **Mapping system (`MappingRepository`, `GestureMappingEngine`):** Associates detected inputs with persisted, user-configured actions.
-- **Semantic scroll execution (`SemanticScrollExecutor`, `ScrollActionMatcher`):** Matches scroll directions to compatible scrollable containers before falling back to swipe gestures.
-- **Gesture execution (`GestureExecutor`, `AccessibilityActionExecutor`):** Executes cross-app swipe gestures and global navigation actions.
-- **Accessibility integration (`UecAccessibilityService`):** Uses standard user-enabled Android accessibility capabilities without root access.
-- **Diagnostics (`DiagnosticMediaService`, `EventLogRepository`):** Provides real-time pipeline tracing, audio routing compatibility modes, and exportable diagnostic reports.
+# Thanks for stopping by! (●ˇ∀ˇ●)
 
-For earlier Milestone 1 baseline research and non-accessibility capture notes, see [RESEARCH.md](RESEARCH.md) and [HARDWARE_TESTING.md](HARDWARE_TESTING.md).
+## What is this?
 
-## Project status
+Universal Earbud Controller is an attempt to make earbud controls more universal by letting you map supported Bluetooth earbud inputs to actions on your Android device (meaning you can trigger different actions on your phone just by pressing your earbud buttons).
 
-**Early development — experimental**
+The idea is to go beyond the usual play, pause, next and previous controls.
 
-UEC is actively being developed. Compatibility and available functionality vary depending on earbud firmware, Android version, audio routing behavior, and target application.
+## What can it do?
+
+- Scroll vertically using earbud controls.
+- Trigger horizontal swipe gestures.
+- Map supported earbud button events to Android interactions.
+- Explore more possibilities using Android's accessibility capabilities.
+
+## How does it work?
+
+UEC listens for supported Bluetooth media-button events and translates them into actions using Android's AccessibilityService and gesture dispatch capabilities.
+
+( meaning your Bluetooth sends a signal to your mobile phone to do things like play Next or Previous song / Play or Pause , 
+
+so we are just directing these signals to perform our desired tasks which are pretty limited for now like I've successfully managed to get it to swipe Left / Right and scroll Up / Down. Right now,
+
+I'm using three available button controls on my earbuds, so only three actions can be mapped at a time with my current setup. 
+
+But worry not, I'll try to make combinations possible! >.<)
+
+No root access required.
+
+
+## Current status
+
+This is an ongoing experiment. Some functionality is already working, but compatibility and additional actions are still being explored.
+
+**Universal is the goal, not a compatibility guarantee.**
 
 ## Requirements
 
-- Android device running Android 8.0 (API 26) or newer (no root required)
-- Bluetooth earbuds (supporting AVRCP media button / transport controls)
-- Android Accessibility Service permission enabled for scrolling, swipes, and navigation actions
-- Standard Bluetooth Connect and Notifications runtime permissions (optional for paired device inspection and foreground service status)
+- Android 8.0 (API 26) or newer.
+- Bluetooth earbuds that expose supported media-button events.
+- Accessibility permission for gesture-based interactions.
 
-## Getting started
+## Building
 
-1. Clone this repository.
-2. Open the project in Android Studio (JDK 17+).
-3. Allow Gradle to synchronize.
-4. Run unit tests and build the debug APK:
-   ```bash
-   ./gradlew testDebugUnitTest assembleDebug
-   ```
-5. Install the debug APK onto your Android device and grant Accessibility permission under **Android Settings → Accessibility → UEC Scroll & Gesture Engine**.
-6. Configure your desired input mappings on the **Controls** screen and enable UEC.
+```bash
+git clone https://github.com/pr0phcy/universal-earbud-controller.git
+cd universal-earbud-controller
+```
 
-## Roadmap
+Open the project in Android Studio and let Gradle handle the rest.
 
-- [ ] Expand supported earbud input patterns
-- [ ] Improve input detection reliability across Android vendors and firmware
-- [ ] Expand configurable action mappings
-- [ ] Improve scrolling and gesture execution
-- [ ] Broaden device compatibility
-- [ ] Improve onboarding and configuration experience
+## Installation
 
-## Contributions
+Just want to try UEC?
 
-Contributions, testing, bug reports, and suggestions are welcome.
+1. Head over to the [Releases](https://github.com/pr0phcy/universal-earbud-controller/releases) page.
+2. Download the latest APK.
+3. Install it on your Android device.
+4. Enable the required Accessibility permission.
+5. Connect your Bluetooth earbuds and start experimenting!
 
-If you encounter an issue, please include your Android version, device model, earbud model, and steps to reproduce it. Avoid sharing private diagnostic information or personal device identifiers (such as Bluetooth MAC addresses).
+*If you're building from source or want to contribute, you can clone this repository and open it in Android Studio.*
+
+## Contributing
+
+Found something interesting? Have an idea for another action? Contributions and experiments are welcome.
 
 ## License
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+MIT License. See [LICENSE](LICENSE).
